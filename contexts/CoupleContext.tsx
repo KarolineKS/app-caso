@@ -1,13 +1,13 @@
 import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  query,
-  setDoc,
-  Timestamp,
-  updateDoc,
-  where,
+    collection,
+    doc,
+    getDocs,
+    onSnapshot,
+    query,
+    setDoc,
+    Timestamp,
+    updateDoc,
+    where
 } from "firebase/firestore";
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { db } from "../config/firebase";
@@ -48,7 +48,7 @@ export const CoupleProvider: React.FC<{ children: React.ReactNode }> = ({
     return Math.random().toString(36).substring(2, 8).toUpperCase();
   };
 
-  // Carregar perfil do usuário
+  // Carregar perfil do usuário em tempo real
   useEffect(() => {
     if (!user) {
       setUserProfile(null);
@@ -58,48 +58,15 @@ export const CoupleProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
 
-    const loadUserProfile = async () => {
+    // Listener em tempo real para o perfil do usuário
+    const userDocRef = doc(db, "users", user.uid);
+    const unsubscribeUser = onSnapshot(userDocRef, async (userDoc) => {
       try {
-        const userDocRef = doc(db, "users", user.uid);
-        const userDoc = await getDoc(userDocRef);
-
         if (userDoc.exists()) {
           const userData = { id: userDoc.id, ...userDoc.data() } as User;
-          console.log("User profile loaded:", userData);
           setUserProfile(userData);
-
-          // Se tem coupleId, carregar o casal
-          if (userData.coupleId) {
-            console.log("User has coupleId:", userData.coupleId);
-            const coupleDocRef = doc(db, "couples", userData.coupleId);
-            const coupleDoc = await getDoc(coupleDocRef);
-
-            if (coupleDoc.exists()) {
-              const coupleData = {
-                id: coupleDoc.id,
-                ...coupleDoc.data(),
-              } as Couple;
-              setCouple(coupleData);
-
-              // Carregar dados do parceiro
-              const partnerId = coupleData.members.find(
-                (id) => id !== user.uid
-              );
-              if (partnerId) {
-                const partnerDocRef = doc(db, "users", partnerId);
-                const partnerDoc = await getDoc(partnerDocRef);
-                if (partnerDoc.exists()) {
-                  setPartner({
-                    id: partnerDoc.id,
-                    ...partnerDoc.data(),
-                  } as User);
-                }
-              }
-            }
-          }
         } else {
           // Criar perfil inicial
-          console.log("Creating new user profile");
           const newUser: User = {
             id: user.uid,
             email: user.email!,
@@ -109,20 +76,71 @@ export const CoupleProvider: React.FC<{ children: React.ReactNode }> = ({
           };
           await setDoc(userDocRef, newUser);
           setUserProfile(newUser);
-          console.log("New user profile created:", newUser);
         }
+        setLoading(false);
       } catch (error) {
         console.error("Error loading user profile:", error);
-      } finally {
         setLoading(false);
       }
-    };
+    });
 
-    loadUserProfile();
+    return () => unsubscribeUser();
   }, [user]);
+
+  // Carregar dados do casal e parceiro em tempo real
+  useEffect(() => {
+    if (!userProfile?.coupleId) {
+      setCouple(null);
+      setPartner(null);
+      return;
+    }
+
+    // Listener em tempo real para o casal
+    const coupleDocRef = doc(db, "couples", userProfile.coupleId);
+    const unsubscribeCouple = onSnapshot(coupleDocRef, (coupleDoc) => {
+      if (coupleDoc.exists()) {
+        const coupleData = {
+          id: coupleDoc.id,
+          ...coupleDoc.data(),
+        } as Couple;
+        setCouple(coupleData);
+
+        // Encontrar e carregar o parceiro
+        const partnerId = coupleData.members.find((id) => id !== user?.uid);
+
+        if (partnerId) {
+          // Listener em tempo real para o parceiro
+          const partnerDocRef = doc(db, "users", partnerId);
+          const unsubscribePartner = onSnapshot(partnerDocRef, (partnerDoc) => {
+            if (partnerDoc.exists()) {
+              const partnerData = {
+                id: partnerDoc.id,
+                ...partnerDoc.data(),
+              } as User;
+              setPartner(partnerData);
+            }
+          });
+
+          return () => unsubscribePartner();
+        } else {
+          setPartner(null);
+        }
+      } else {
+        setCouple(null);
+        setPartner(null);
+      }
+    });
+
+    return () => unsubscribeCouple();
+  }, [userProfile?.coupleId, user?.uid]);
 
   const createCouple = async (coupleName: string, userName: string) => {
     if (!user) throw new Error("User not authenticated");
+
+    // Verificar se já tem casal
+    if (userProfile?.coupleId || couple) {
+      throw new Error("Você já faz parte de um casal!");
+    }
 
     const inviteCode = generateInviteCode();
     const coupleData: Couple = {
@@ -153,6 +171,11 @@ export const CoupleProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const joinCouple = async (inviteCode: string, userName: string) => {
     if (!user) throw new Error("User not authenticated");
+
+    // Verificar se já tem casal
+    if (userProfile?.coupleId || couple) {
+      throw new Error("Você já faz parte de um casal!");
+    }
 
     // Buscar casal pelo código
     const couplesRef = collection(db, "couples");
