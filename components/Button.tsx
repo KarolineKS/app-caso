@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import React from "react";
+import React, { useMemo } from "react";
 import {
     ActivityIndicator,
     StyleSheet,
@@ -19,9 +19,12 @@ interface ButtonProps {
   icon?: keyof typeof Ionicons.glyphMap;
   style?: ViewStyle;
   textStyle?: TextStyle;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
+  testID?: string;
 }
 
-export default function Button({
+const Button = React.memo<ButtonProps>(function Button({
   title,
   onPress,
   variant = "primary",
@@ -31,10 +34,13 @@ export default function Button({
   icon,
   style,
   textStyle,
-}: ButtonProps) {
-  const getButtonStyle = () => {
-    const baseStyle = [styles.button, styles[size]];
-    
+  accessibilityLabel,
+  accessibilityHint,
+  testID,
+}) {
+  const buttonStyle = useMemo(() => {
+    const baseStyle: ViewStyle[] = [styles.button, styles[size]];
+
     if (variant === "primary") {
       baseStyle.push(styles.primary);
     } else if (variant === "secondary") {
@@ -42,21 +48,21 @@ export default function Button({
     } else if (variant === "outline") {
       baseStyle.push(styles.outline);
     }
-    
+
     if (disabled || loading) {
       baseStyle.push(styles.disabled);
     }
-    
+
     if (style) {
       baseStyle.push(style);
     }
-    
-    return baseStyle;
-  };
 
-  const getTextStyle = () => {
-    const baseStyle = [styles.text];
-    
+    return baseStyle;
+  }, [variant, size, disabled, loading, style]);
+
+  const textStyleMemo = useMemo(() => {
+    const baseStyle: TextStyle[] = [styles.text];
+
     if (variant === "primary") {
       baseStyle.push(styles.primaryText);
     } else if (variant === "secondary") {
@@ -64,48 +70,69 @@ export default function Button({
     } else if (variant === "outline") {
       baseStyle.push(styles.outlineText);
     }
-    
+
     if (size === "small") {
       baseStyle.push(styles.smallText);
     } else if (size === "large") {
       baseStyle.push(styles.largeText);
     }
-    
+
     if (textStyle) {
       baseStyle.push(textStyle);
     }
-    
+
     return baseStyle;
-  };
+  }, [variant, size, textStyle]);
+
+  const iconSize = useMemo(() => {
+    if (size === "small") return 16;
+    if (size === "large") return 24;
+    return 20;
+  }, [size]);
+
+  const iconColor = useMemo(() => {
+    return variant === "outline" ? "#8455EC" : "#FFF";
+  }, [variant]);
+
+  const indicatorColor = useMemo(() => {
+    return variant === "outline" ? "#8455EC" : "#FFF";
+  }, [variant]);
+
+  const defaultAccessibilityLabel = useMemo(() => {
+    return accessibilityLabel || title;
+  }, [accessibilityLabel, title]);
 
   return (
     <TouchableOpacity
-      style={getButtonStyle()}
+      style={buttonStyle}
       onPress={onPress}
       disabled={disabled || loading}
       activeOpacity={0.8}
+      accessibilityRole="button"
+      accessibilityLabel={defaultAccessibilityLabel}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled: disabled || loading }}
+      testID={testID}
     >
       {loading ? (
-        <ActivityIndicator 
-          color={variant === "outline" ? "#8455EC" : "#FFF"} 
-          size="small" 
-        />
+        <ActivityIndicator color={indicatorColor} size="small" />
       ) : (
         <>
           {icon && (
             <Ionicons
               name={icon}
-              size={size === "small" ? 16 : size === "large" ? 24 : 20}
-              color={variant === "outline" ? "#8455EC" : "#FFF"}
+              size={iconSize}
+              color={iconColor}
               style={styles.icon}
+              accessibilityRole="none"
             />
           )}
-          <Text style={getTextStyle()}>{title}</Text>
+          <Text style={textStyleMemo}>{title}</Text>
         </>
       )}
     </TouchableOpacity>
   );
-}
+});
 
 const styles = StyleSheet.create({
   button: {
@@ -183,3 +210,4 @@ const styles = StyleSheet.create({
   },
 });
 
+export default Button;
