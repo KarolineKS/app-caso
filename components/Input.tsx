@@ -1,13 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
-import React from "react";
+import React, { useMemo } from "react";
 import {
-    StyleSheet,
-    Text,
-    TextInput,
-    TextInputProps,
-    TextStyle,
-    View,
-    ViewStyle,
+  StyleSheet,
+  Text,
+  TextInput,
+  TextInputProps,
+  TextStyle,
+  View,
+  ViewStyle,
 } from "react-native";
 
 interface InputProps extends TextInputProps {
@@ -18,9 +18,12 @@ interface InputProps extends TextInputProps {
   containerStyle?: ViewStyle;
   inputStyle?: TextStyle;
   labelStyle?: TextStyle;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
+  testID?: string;
 }
 
-export default function Input({
+const Input = React.memo<InputProps>(function Input({
   label,
   icon,
   rightIcon,
@@ -28,39 +31,78 @@ export default function Input({
   containerStyle,
   inputStyle,
   labelStyle,
+  accessibilityLabel,
+  accessibilityHint,
+  testID,
   ...props
-}: InputProps) {
+}) {
+  const inputContainerStyle = useMemo(() => {
+    const baseStyle: ViewStyle[] = [styles.inputContainer];
+    if (error) {
+      baseStyle.push(styles.errorContainer);
+    }
+    return baseStyle;
+  }, [error]);
+
+  const iconColor = useMemo(() => {
+    return error ? "#FF6B6B" : "#8455EC";
+  }, [error]);
+
+  const defaultAccessibilityLabel = useMemo(() => {
+    return accessibilityLabel || label || props.placeholder || "Input";
+  }, [accessibilityLabel, label, props.placeholder]);
+
   return (
     <View style={[styles.container, containerStyle]}>
-      {label && <Text style={[styles.label, labelStyle]}>{label}</Text>}
-      
-      <View style={[styles.inputContainer, error && styles.errorContainer]}>
+      {label && (
+        <Text
+          style={[styles.label, labelStyle]}
+          accessibilityRole="text"
+        >
+          {label}
+        </Text>
+      )}
+
+      <View style={inputContainerStyle}>
         {icon && (
           <Ionicons
             name={icon}
             size={20}
-            color={error ? "#FF6B6B" : "#8455EC"}
+            color={iconColor}
             style={styles.icon}
+            accessibilityRole="none"
           />
         )}
-        
+
         <TextInput
           style={[styles.input, inputStyle]}
           placeholderTextColor="#999"
+          accessibilityLabel={defaultAccessibilityLabel}
+          accessibilityHint={accessibilityHint}
+          accessibilityState={{ disabled: !!error }}
+          testID={testID}
           {...props}
         />
-        
+
         {rightIcon && (
-          <View style={styles.rightIconContainer}>
+          <View style={styles.rightIconContainer} accessibilityRole="none">
             {rightIcon}
           </View>
         )}
       </View>
-      
-      {error && <Text style={styles.errorText}>{error}</Text>}
+
+      {error && (
+        <Text
+          style={styles.errorText}
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+        >
+          {error}
+        </Text>
+      )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
@@ -75,17 +117,12 @@ const styles = StyleSheet.create({
   inputContainer: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFF",
-    borderRadius: 12,
-    paddingHorizontal: 16,
+    backgroundColor: "#FAFAFA",
+    borderRadius: 14,
+    paddingHorizontal: 18,
     height: 56,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: "#F0F0F0",
+    borderWidth: 1.5,
+    borderColor: "#E8E8E8",
   },
   errorContainer: {
     borderColor: "#FF6B6B",
@@ -109,3 +146,5 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
 });
+
+export default Input;
