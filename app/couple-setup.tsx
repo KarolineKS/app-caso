@@ -2,16 +2,17 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
 import {
-  Alert,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
+    Alert,
+    Image,
+    KeyboardAvoidingView,
+    Platform,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Button from "../components/Button";
 import Card from "../components/Card";
 import Input from "../components/Input";
@@ -26,9 +27,17 @@ export default function CoupleSetup() {
   const [generatedCode, setGeneratedCode] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const { createCouple, joinCouple } = useCouple();
+  const { createCouple, joinCouple, couple, userProfile } = useCouple();
   const { logout } = useAuth();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+
+  // Se já tem um casal carregado, redirecionar
+  React.useEffect(() => {
+    if (couple) {
+      router.replace("/(tabs)");
+    }
+  }, [couple]);
 
   const handleLogout = async () => {
     Alert.alert(
@@ -115,6 +124,72 @@ export default function CoupleSetup() {
     );
   }
 
+  // Se o usuário já tem coupleId mas o casal não carregou (erro de permissão)
+  if (mode === "choose" && userProfile?.coupleId && !couple) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.topBar}>
+          <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
+            <Ionicons name="log-out-outline" size={22} color="#FF3B30" />
+            <Text style={styles.logoutText}>Sair</Text>
+          </TouchableOpacity>
+        </View>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.headerContainer}>
+            <View style={styles.logoContainer}>
+              <Image
+                source={require("../assets/images/logo-caso.png")}
+                style={styles.logo}
+                resizeMode="contain"
+              />
+            </View>
+            <View style={styles.errorIcon}>
+              <Ionicons name="warning" size={60} color="#FF9500" />
+            </View>
+            <Text style={styles.title}>Ops! Há um problema</Text>
+            <Text style={styles.subtitle}>
+              Você já faz parte de um casal, mas não conseguimos carregá-lo.
+            </Text>
+            <Text style={[styles.subtitle, { marginTop: 16, fontSize: 15 }]}>
+              Possíveis soluções:
+            </Text>
+          </View>
+
+          <View style={styles.solutionsContainer}>
+            <View style={styles.solutionItem}>
+              <Ionicons name="refresh-circle-outline" size={24} color="#8455EC" />
+              <Text style={styles.solutionText}>
+                1. Tente fazer logout e login novamente
+              </Text>
+            </View>
+            <View style={styles.solutionItem}>
+              <Ionicons name="settings-outline" size={24} color="#8455EC" />
+              <Text style={styles.solutionText}>
+                2. Verifique se as regras do Firebase estão configuradas corretamente
+              </Text>
+            </View>
+            <View style={styles.solutionItem}>
+              <Ionicons name="bug-outline" size={24} color="#8455EC" />
+              <Text style={styles.solutionText}>
+                3. Consulte o arquivo FIREBASE_SETUP.md para instruções
+              </Text>
+            </View>
+          </View>
+
+          <Button
+            title="Tentar Novamente"
+            onPress={() => router.replace("/")}
+            icon="refresh-outline"
+            size="large"
+          />
+        </ScrollView>
+      </View>
+    );
+  }
+
   if (mode === "choose") {
     return (
       <View style={styles.container}>
@@ -170,10 +245,13 @@ export default function CoupleSetup() {
     <KeyboardAvoidingView
       style={styles.container}
       behavior={Platform.OS === "ios" ? "padding" : "height"}
+      keyboardVerticalOffset={Platform.OS === "ios" ? insets.top : 0}
     >
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentInsetAdjustmentBehavior="automatic"
       >
         <TouchableOpacity
           style={styles.backButton}
@@ -402,5 +480,27 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
     color: "#8455EC",
     letterSpacing: 8,
+  },
+  errorIcon: {
+    marginBottom: 16,
+    marginTop: 16,
+  },
+  solutionsContainer: {
+    backgroundColor: "#FFF",
+    borderRadius: 16,
+    padding: 20,
+    marginBottom: 24,
+    gap: 16,
+  },
+  solutionItem: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  solutionText: {
+    flex: 1,
+    fontSize: 15,
+    color: "#444",
+    lineHeight: 22,
   },
 });

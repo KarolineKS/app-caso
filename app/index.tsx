@@ -6,30 +6,20 @@ import { useCouple } from "../contexts/CoupleContext";
 
 export default function Index() {
   const { user, loading: authLoading } = useAuth();
-  const { couple, loading: coupleLoading } = useCouple();
+  const { couple, userProfile, loading: coupleLoading } = useCouple();
   const router = useRouter();
 
   useEffect(() => {
-    console.log("Navigation check:", {
-      authLoading,
-      coupleLoading,
-      user: !!user,
-      couple: !!couple,
-    });
-    
     if (!authLoading && !coupleLoading) {
       if (!user) {
-        console.log("No user, redirecting to login");
         router.replace("/login");
-      } else if (!couple) {
-        console.log("No couple, redirecting to couple-setup");
-        router.replace("/couple-setup");
-      } else {
-        console.log("Has couple, redirecting to tabs");
+      } else if (couple) {
         router.replace("/(tabs)");
+      } else {
+        router.replace("/couple-setup");
       }
     }
-  }, [user, couple, authLoading, coupleLoading]);
+  }, [user, couple, userProfile, authLoading, coupleLoading]);
 
   return (
     <View style={styles.container}>

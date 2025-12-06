@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import {
     addDoc,
     collection,
+    deleteDoc,
     doc,
     increment,
     onSnapshot,
@@ -15,26 +16,36 @@ import React, { useEffect, useState } from "react";
 import {
     Alert,
     FlatList,
+    Modal,
     StyleSheet,
     Text,
     TouchableOpacity,
-    View,
+    View
 } from "react-native";
 import Loading from "../../components/Loading";
 import { db } from "../../config/firebase";
 import { useAuth } from "../../contexts/AuthContext";
 import { useCouple } from "../../contexts/CoupleContext";
-import { Task, TASK_CATEGORIES, TaskCategory } from "../../types";
+import { Mission, Task, TASK_CATEGORIES, TaskCategory } from "../../types";
 
 export default function Home() {
   const { couple, userProfile, partner } = useCouple();
   const { user } = useAuth();
   const router = useRouter();
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [missions, setMissions] = useState<Mission[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"todas" | "minhas" | "parceiro">(
     "todas"
   );
+  const [recurrenceFilter, setRecurrenceFilter] = useState<"todas" | "unica" | "diaria" | "semanal" | "mensal">("todas");
+  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [modalVisible, setModalVisible] = useState(false);
+
+  // Contar missões pendentes
+  const pendingMissionsCount = missions.filter(
+    (m) => m.assignedTo === user?.uid && m.status === "pendente"
+  ).length;
 
   useEffect(() => {
     if (!couple?.id) return;
@@ -62,10 +73,32 @@ export default function Home() {
     return () => unsubscribe();
   }, [couple?.id]);
 
+  // Carregar missões para contador de notificação
+  useEffect(() => {
+    if (!couple?.id) return;
+
+    const missionsRef = collection(db, "missions");
+    const q = query(missionsRef, where("coupleId", "==", couple.id));
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const missionsData = snapshot.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      })) as Mission[];
+      setMissions(missionsData);
+    });
+
+    return () => unsubscribe();
+  }, [couple?.id]);
+
   const handleCompleteTask = async (task: Task) => {
-    if (!user || !userProfile) return;
+    if (!user || !userProfile) {
+      Alert.alert("Erro", "Dados do usuário não carregados");
+      return;
+    }
 
     try {
+      // 1. Atualizar status da tarefa
       const taskRef = doc(db, "tasks", task.id);
       await updateDoc(taskRef, {
         status: "concluida",
@@ -73,32 +106,43 @@ export default function Home() {
         completedBy: user.uid,
       });
 
-      // Adicionar pontos ao usuário
+      // 2. Adicionar pontos ao usuário
       const userRef = doc(db, "users", user.uid);
       await updateDoc(userRef, {
         points: increment(task.points),
       });
 
-      // Registrar no histórico
-      await addDoc(collection(db, "taskHistory"), {
-        taskId: task.id,
-        coupleId: couple!.id,
-        completedBy: user.uid,
-        completedAt: Timestamp.now(),
-        points: task.points,
-      });
+      // 3. Registrar no histórico (opcional, não falha se der erro)
+      try {
+        await addDoc(collection(db, "taskHistory"), {
+          taskId: task.id,
+          coupleId: couple!.id,
+          completedBy: user.uid,
+          completedAt: Timestamp.now(),
+          points: task.points,
+        });
+      } catch (historyError) {
+      }
 
       Alert.alert("Parabéns! 🎉", `Você ganhou ${task.points} pontos!`);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error completing task:", error);
-      Alert.alert("Erro", "Não foi possível concluir a tarefa");
+      console.error("Error details:", error.message, error.code);
+      Alert.alert(
+        "Erro ao Concluir Tarefa", 
+        error.message || "Não foi possível concluir a tarefa. Verifique sua conexão e tente novamente."
+      );
     }
   };
 
   const handleUncompleteTask = async (task: Task) => {
-    if (!user) return;
+    if (!user) {
+      Alert.alert("Erro", "Usuário não autenticado");
+      return;
+    }
 
     try {
+      // 1. Atualizar status da tarefa
       const taskRef = doc(db, "tasks", task.id);
       await updateDoc(taskRef, {
         status: "pendente",
@@ -106,17 +150,61 @@ export default function Home() {
         completedBy: null,
       });
 
-      // Remover pontos
+      // 2. Remover pontos
       if (task.completedBy) {
         const userRef = doc(db, "users", task.completedBy);
         await updateDoc(userRef, {
           points: increment(-task.points),
         });
       }
-    } catch (error) {
+
+      Alert.alert("Tarefa Desfeita", "Os pontos foram removidos");
+    } catch (error: any) {
       console.error("Error uncompleting task:", error);
-      Alert.alert("Erro", "Não foi possível desfazer a tarefa");
+      console.error("Error details:", error.message, error.code);
+      Alert.alert(
+        "Erro", 
+        error.message || "Não foi possível desfazer a tarefa"
+      );
     }
+  };
+
+  const handleDeleteTask = async (task: Task) => {
+    Alert.alert(
+      "Excluir Tarefa",
+      `Tem certeza que deseja excluir "${task.title}"?`,
+      [
+        { text: "Cancelar", style: "cancel" },
+        {
+          text: "Excluir",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              // Se a tarefa está concluída, remover os pontos primeiro
+              if (task.status === "concluida" && task.completedBy) {
+                const userRef = doc(db, "users", task.completedBy);
+                await updateDoc(userRef, {
+                  points: increment(-task.points),
+                });
+              }
+
+              // Excluir a tarefa
+              const taskRef = doc(db, "tasks", task.id);
+              await deleteDoc(taskRef);
+
+              Alert.alert("Sucesso!", "Tarefa excluída com sucesso");
+              setModalVisible(false);
+            } catch (error: any) {
+              console.error("Error deleting task:", error);
+              Alert.alert(
+                "Erro",
+                error.message || "Não foi possível excluir a tarefa"
+              );
+            }
+          },
+        },
+      ]
+    );
   };
 
   const getCategoryInfo = (category: TaskCategory) => {
@@ -138,8 +226,13 @@ export default function Home() {
   };
 
   const filteredTasks = tasks.filter((task) => {
-    if (filter === "minhas") return task.assignedTo === user?.uid;
-    if (filter === "parceiro") return task.assignedTo === partner?.id;
+    // Filtro por pessoa
+    if (filter === "minhas" && task.assignedTo !== user?.uid) return false;
+    if (filter === "parceiro" && task.assignedTo !== partner?.id) return false;
+    
+    // Filtro por recorrência
+    if (recurrenceFilter !== "todas" && task.recurrence !== recurrenceFilter) return false;
+    
     return true;
   });
 
@@ -151,11 +244,8 @@ export default function Home() {
       <TouchableOpacity
         style={[styles.taskCard, isCompleted && styles.taskCardCompleted]}
         onPress={() => {
-          if (isCompleted) {
-            handleUncompleteTask(item);
-          } else {
-            handleCompleteTask(item);
-          }
+          setSelectedTask(item);
+          setModalVisible(true);
         }}
       >
         <View style={styles.taskHeader}>
@@ -278,6 +368,125 @@ export default function Home() {
         </TouchableOpacity>
       </View>
 
+      {/* Filtro por Recorrência */}
+      <View style={styles.recurrenceFilterContainer}>
+        <Text style={styles.recurrenceFilterLabel}>Filtrar por:</Text>
+        <View style={styles.recurrenceFilterButtons}>
+          <TouchableOpacity
+            style={[
+              styles.recurrenceFilterButton,
+              recurrenceFilter === "todas" && styles.recurrenceFilterButtonActive,
+            ]}
+            onPress={() => setRecurrenceFilter("todas")}
+          >
+            <Ionicons
+              name="apps"
+              size={16}
+              color={recurrenceFilter === "todas" ? "#8455EC" : "#666"}
+            />
+            <Text
+              style={[
+                styles.recurrenceFilterText,
+                recurrenceFilter === "todas" && styles.recurrenceFilterTextActive,
+              ]}
+            >
+              Todas
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.recurrenceFilterButton,
+              recurrenceFilter === "diaria" && styles.recurrenceFilterButtonActive,
+            ]}
+            onPress={() => setRecurrenceFilter("diaria")}
+          >
+            <Ionicons
+              name="today"
+              size={16}
+              color={recurrenceFilter === "diaria" ? "#4CAF50" : "#666"}
+            />
+            <Text
+              style={[
+                styles.recurrenceFilterText,
+                recurrenceFilter === "diaria" && styles.recurrenceFilterTextActive,
+                recurrenceFilter === "diaria" && { color: "#4CAF50" },
+              ]}
+            >
+              Diárias
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.recurrenceFilterButton,
+              recurrenceFilter === "semanal" && styles.recurrenceFilterButtonActive,
+            ]}
+            onPress={() => setRecurrenceFilter("semanal")}
+          >
+            <Ionicons
+              name="calendar"
+              size={16}
+              color={recurrenceFilter === "semanal" ? "#FF9800" : "#666"}
+            />
+            <Text
+              style={[
+                styles.recurrenceFilterText,
+                recurrenceFilter === "semanal" && styles.recurrenceFilterTextActive,
+                recurrenceFilter === "semanal" && { color: "#FF9800" },
+              ]}
+            >
+              Semanais
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.recurrenceFilterButton,
+              recurrenceFilter === "mensal" && styles.recurrenceFilterButtonActive,
+            ]}
+            onPress={() => setRecurrenceFilter("mensal")}
+          >
+            <Ionicons
+              name="calendar-outline"
+              size={16}
+              color={recurrenceFilter === "mensal" ? "#2196F3" : "#666"}
+            />
+            <Text
+              style={[
+                styles.recurrenceFilterText,
+                recurrenceFilter === "mensal" && styles.recurrenceFilterTextActive,
+                recurrenceFilter === "mensal" && { color: "#2196F3" },
+              ]}
+            >
+              Mensais
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.recurrenceFilterButton,
+              recurrenceFilter === "unica" && styles.recurrenceFilterButtonActive,
+            ]}
+            onPress={() => setRecurrenceFilter("unica")}
+          >
+            <Ionicons
+              name="flash"
+              size={16}
+              color={recurrenceFilter === "unica" ? "#8455EC" : "#666"}
+            />
+            <Text
+              style={[
+                styles.recurrenceFilterText,
+                recurrenceFilter === "unica" && styles.recurrenceFilterTextActive,
+              ]}
+            >
+              Únicas
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
       {filteredTasks.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Ionicons name="checkmark-done-circle" size={80} color="#E0E0E0" />
@@ -305,6 +514,123 @@ export default function Home() {
       >
         <Ionicons name="add" size={32} color="#FFF" />
       </TouchableOpacity>
+
+      {/* Modal de Detalhes da Tarefa */}
+      <Modal
+        visible={modalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            {selectedTask && (
+              <>
+                <View style={styles.modalHeader}>
+                  <Text style={styles.modalTitle}>{selectedTask.title}</Text>
+                  <TouchableOpacity onPress={() => setModalVisible(false)}>
+                    <Ionicons name="close" size={28} color="#666" />
+                  </TouchableOpacity>
+                </View>
+
+                {selectedTask.description && (
+                  <Text style={styles.modalDescription}>
+                    {selectedTask.description}
+                  </Text>
+                )}
+
+                <View style={styles.modalInfo}>
+                  <View style={styles.modalInfoRow}>
+                    <Ionicons
+                      name={getCategoryInfo(selectedTask.category).icon as any}
+                      size={20}
+                      color={getCategoryInfo(selectedTask.category).color}
+                    />
+                    <Text style={styles.modalInfoText}>
+                      {getCategoryInfo(selectedTask.category).label}
+                    </Text>
+                  </View>
+
+                  <View style={styles.modalInfoRow}>
+                    <Ionicons name="person" size={20} color="#666" />
+                    <Text style={styles.modalInfoText}>
+                      Atribuída a: {getAssignedName(selectedTask.assignedTo)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.modalInfoRow}>
+                    <Ionicons name="star" size={20} color="#FFB800" />
+                    <Text style={styles.modalInfoText}>
+                      {selectedTask.points} pontos
+                    </Text>
+                  </View>
+
+                  {selectedTask.status === "concluida" && (
+                    <View style={styles.modalInfoRow}>
+                      <Ionicons name="checkmark-circle" size={20} color="#4CAF50" />
+                      <Text style={styles.modalInfoText}>
+                        Concluída por {getCompletedByName(selectedTask.completedBy)}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+
+                <View style={styles.modalActions}>
+                  {selectedTask.status === "concluida" ? (
+                    <TouchableOpacity
+                      style={styles.modalButtonSecondary}
+                      onPress={() => {
+                        handleUncompleteTask(selectedTask);
+                        setModalVisible(false);
+                      }}
+                    >
+                      <Ionicons name="refresh" size={20} color="#FF6B9D" />
+                      <Text style={styles.modalButtonSecondaryText}>
+                        Desfazer
+                      </Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      style={styles.modalButtonPrimary}
+                      onPress={() => {
+                        handleCompleteTask(selectedTask);
+                        setModalVisible(false);
+                      }}
+                    >
+                      <Ionicons name="checkmark-circle" size={20} color="#FFF" />
+                      <Text style={styles.modalButtonPrimaryText}>
+                        Marcar como Concluída
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+
+                  {/* Botões de Editar e Excluir */}
+                  <View style={styles.modalSecondaryActions}>
+                    <TouchableOpacity
+                      style={styles.modalButtonEdit}
+                      onPress={() => {
+                        setModalVisible(false);
+                        router.push(`/edit-task?taskId=${selectedTask.id}` as any);
+                      }}
+                    >
+                      <Ionicons name="create-outline" size={20} color="#8455EC" />
+                      <Text style={styles.modalButtonEditText}>Editar</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.modalButtonDelete}
+                      onPress={() => handleDeleteTask(selectedTask)}
+                    >
+                      <Ionicons name="trash-outline" size={20} color="#F44336" />
+                      <Text style={styles.modalButtonDeleteText}>Excluir</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -345,6 +671,45 @@ const styles = StyleSheet.create({
   },
   filterButtonTextActive: {
     color: "#FFF",
+  },
+  recurrenceFilterContainer: {
+    paddingHorizontal: 20,
+    paddingBottom: 16,
+  },
+  recurrenceFilterLabel: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#666",
+    marginBottom: 12,
+  },
+  recurrenceFilterButtons: {
+    flexDirection: "row",
+    gap: 8,
+    flexWrap: "wrap",
+  },
+  recurrenceFilterButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    backgroundColor: "#FFF",
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "#E0E0E0",
+  },
+  recurrenceFilterButtonActive: {
+    borderColor: "#8455EC",
+    backgroundColor: "#F0EFFF",
+  },
+  recurrenceFilterText: {
+    fontSize: 13,
+    color: "#666",
+    fontWeight: "500",
+  },
+  recurrenceFilterTextActive: {
+    color: "#8455EC",
+    fontWeight: "600",
   },
   listContent: {
     padding: 16,
@@ -473,5 +838,125 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.4,
     shadowRadius: 12,
     elevation: 8,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "flex-end",
+  },
+  modalContent: {
+    backgroundColor: "#FFF",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    paddingBottom: 40,
+    maxHeight: "80%",
+  },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: 16,
+  },
+  modalTitle: {
+    flex: 1,
+    fontSize: 24,
+    fontWeight: "bold",
+    color: "#1A1A1A",
+    marginRight: 16,
+  },
+  modalDescription: {
+    fontSize: 16,
+    color: "#666",
+    lineHeight: 24,
+    marginBottom: 24,
+  },
+  modalInfo: {
+    backgroundColor: "#F8F9FA",
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 24,
+    gap: 12,
+  },
+  modalInfoRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  modalInfoText: {
+    fontSize: 15,
+    color: "#1A1A1A",
+  },
+  modalActions: {
+    gap: 12,
+  },
+  modalButtonPrimary: {
+    flexDirection: "row",
+    backgroundColor: "#8455EC",
+    paddingVertical: 16,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  modalButtonPrimaryText: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#FFF",
+  },
+  modalButtonSecondary: {
+    flexDirection: "row",
+    backgroundColor: "#FFF",
+    paddingVertical: 16,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 2,
+    borderColor: "#FF6B9D",
+  },
+  modalButtonSecondaryText: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#FF6B9D",
+  },
+  modalSecondaryActions: {
+    flexDirection: "row",
+    gap: 12,
+    marginTop: 8,
+  },
+  modalButtonEdit: {
+    flex: 1,
+    flexDirection: "row",
+    backgroundColor: "#FFF",
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1.5,
+    borderColor: "#8455EC",
+  },
+  modalButtonEditText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#8455EC",
+  },
+  modalButtonDelete: {
+    flex: 1,
+    flexDirection: "row",
+    backgroundColor: "#FFF",
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1.5,
+    borderColor: "#F44336",
+  },
+  modalButtonDeleteText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#F44336",
   },
 });

@@ -34,6 +34,33 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="missions"
+        options={{
+          title: "Missões",
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="rocket" size={size} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="goals"
+        options={{
+          title: "Metas",
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="flag" size={size} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="rewards"
+        options={{
+          title: "Recompensas",
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="gift" size={size} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="stats"
         options={{
           title: "Estatísticas",
